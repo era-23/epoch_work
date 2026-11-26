@@ -697,8 +697,16 @@ def plot_cottrell_regression(
     # exclude_algos = ["aeon.KNeighborsTimeSeriesRegressor", "aeon.TimeSeriesForestRegressor", "aeon.RandomIntervalSpectralEnsembleRegressor", "aeon.RocketRegressor"]
     # exclude_algos = ["aeon.KNeighborsTimeSeriesRegressor", "aeon.TimeSeriesForestRegressor", "aeon.RandomIntervalRegressor", "aeon.QUANTRegressor"]
     # exclude_algos = [ "aeon.KNeighborsTimeSeriesRegressor", "aeon.RandomIntervalSpectralEnsembleRegressor", "aeon.QUANTRegressor", "aeon.RandomIntervalRegressor"]
-    exclude_algos = ["aeon.DummyRegressor", "aeon.KNeighborsTimeSeriesRegressor"]
+    # exclude_algos = ["aeon.DummyRegressor", "aeon.KNeighborsTimeSeriesRegressor"]
     # exclude_algos = ["aeon.DummyRegressor", "aeon.KNeighborsTimeSeriesRegressor", "aeon.RocketRegressor", "aeon.QUANTRegressor", "aeon.TSFreshRegressor", "aeon.RandomIntervalSpectralEnsembleRegressor", "aeon.MultiRocketRegressor"]
+    exclude_algos = [
+        "aeon.DummyRegressor", 
+        "aeon.KNeighborsTimeSeriesRegressor", 
+        "aeon.QUANTRegressor", 
+        "aeon.RandomIntervalRegressor", 
+        "aeon.RandomIntervalSpectralEnsembleRegressor",
+        "aeon.FreshPRINCERegressor",
+        "aeon.TSFreshRegressor"]
 
     # Order fields
     ordered_fields = []
@@ -714,18 +722,19 @@ def plot_cottrell_regression(
 
     outputFields = np.array(ordered_fields)
 
+    colours = {}
     # Original (PPCF)
-    # colours = {
-    #     "aeon.HydraRegressor" : "tab:blue",
-    #     "aeon.MultiRocketRegressor" : "tab:orange",
-    #     "aeon.MultiRocketHydraRegressor" : "tab:green",
-    #     "aeon.TimeSeriesForestRegressor" : "tab:red",
-    #     "aeon.RDSTRegressor" : "tab:purple",
-    #     "aeon.Catch22Regressor" : "tab:brown",
-    #     "aeon.RocketRegressor" : "tab:pink",
-    #     "aeon.MiniRocketRegressor" : "tab:gray",
-    #     "aeon.SummaryRegressor" : "tab:olive"
-    # }
+    colours = {
+        "aeon.HydraRegressor" : "tab:blue",
+        "aeon.MultiRocketRegressor" : "tab:orange",
+        "aeon.MultiRocketHydraRegressor" : "tab:green",
+        "aeon.TimeSeriesForestRegressor" : "tab:red",
+        "aeon.RDSTRegressor" : "tab:purple",
+        "aeon.Catch22Regressor" : "tab:brown",
+        "aeon.RocketRegressor" : "tab:pink",
+        "aeon.MiniRocketRegressor" : "tab:gray",
+        "aeon.SummaryRegressor" : "tab:olive"
+    }
 
     # # ECML
     # colours = {
@@ -741,17 +750,18 @@ def plot_cottrell_regression(
     #     "aeon.MultiRocketRegressor" : "tab:cyan",
     #     "aeon.QUANTRegressor" : "tab:red",
     # }
-    colours = {}
 
     num_algorithms = len(set(results["algorithm"].unique()) - set(exclude_algos))
-    if len(colours) == 0 and num_algorithms > 10:
-        cmap = colormaps['tab20']
-        colors = [cmap(i) for i in np.linspace(0, 1, 20)]  # 5 steps across the colormap
 
-        rcParams['axes.prop_cycle'] = cycler(color=colors)
+    ##### Uncomment for more colours
+    # if len(colours) == 0 and num_algorithms > 10:
+    #     cmap = colormaps['tab20']
+    #     colors = [cmap(i) for i in np.linspace(0, 1, 20)]  # 5 steps across the colormap
+
+    #     rcParams['axes.prop_cycle'] = cycler(color=colors)
 
     axis_positions = np.linspace(-1.2, 1.2, num_algorithms)
-    error_alpha = 0.4
+    error_alpha = 0.25
     error_hatch = "/"
     error_color = "black"
     fig, axs = plt.subplots(len(outputFields), 1, figsize=(11,9))
@@ -787,9 +797,9 @@ def plot_cottrell_regression(
                     print(f"abs(log10(Pred - SD)):        {abs(np.log10(result['mean_denormed_prediction'] - result['denormed_std']))}")
                     lower_error = log_prediction - np.log10(np.maximum(result['mean_denormed_prediction'] - result["denormed_std"], 1e-30))
                     upper_error = np.log10(result['mean_denormed_prediction'] + result["denormed_std"]) - log_prediction
-                    axs[i].errorbar(log_prediction, axis_positions[plot_position_counter], xerr = [[lower_error], [upper_error]], label = result["algorithm"], ms = 12, marker="D", elinewidth=2.0, capsize=8.0, capthick=2.0)
+                    axs[i].errorbar(log_prediction, axis_positions[plot_position_counter], xerr = [[lower_error], [upper_error]], label = result["algorithm"], ms = 12, marker="D", elinewidth=2.0, capsize=8.0, capthick=2.0, color = colours.get(result["algorithm"]))
                 else:
-                    axs[i].errorbar(result["mean_denormed_prediction"], axis_positions[plot_position_counter], xerr=std, label = result["algorithm"], ms = 12, marker="D", elinewidth=2.0, capsize=8.0, capthick=2.0)
+                    axs[i].errorbar(result["mean_denormed_prediction"], axis_positions[plot_position_counter], xerr=std, label = result["algorithm"], ms = 12, marker="D", elinewidth=2.0, capsize=8.0, capthick=2.0, color = colours.get(result["algorithm"]))
                 plot_position_counter += 1
         
         if "B0" in field:
@@ -822,8 +832,8 @@ def plot_cottrell_regression(
     fig.supylabel("Target Field", fontsize = 24)
     axs[0].set_xlim(1.0, 5.0) # B0
     axs[1].set_xlim(0.0, 1.0) # pitch
-    axs[2].set_xlim(18.5, 20.0) # log(density)
-    axs[3].set_xlim(-5, -2) # log(alpha conc)
+    axs[2].set_xlim(19.0, 20.0) # log(density)
+    axs[3].set_xlim(-4, -2) # log(alpha conc)
     if len(axs) > 4:
         axs[4].set_xlim(10, 10000) # background temperature
         axs[4].set_xscale("log")
@@ -1135,7 +1145,7 @@ if __name__ == "__main__":
     plt.rcParams.update({'axes.labelsize': 26.0})
     plt.rcParams.update({'xtick.labelsize': 18.0})
     plt.rcParams.update({'ytick.labelsize': 18.0})
-    plt.rcParams.update({'legend.fontsize': 12.0})
+    plt.rcParams.update({'legend.fontsize': 16.0})
 
     if args.matrix:
         matrix_plot_growth_rates_and_heating(args.dataFolder)
