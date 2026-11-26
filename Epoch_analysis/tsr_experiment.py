@@ -634,7 +634,7 @@ def regress_trainEpoch_multithreaded_beta(
         test_x[0] = 10.0 * np.log10(test_x[0] / global_min)
 
     # ##### DEBUG PLOT
-    # plt.plot(test_frequencies / 1e6, test_x[0], label = "truncated test signal (dB)")
+    # plt.plot(test_frequencies / 1e6, test_x[0], label = f"truncated test signal (dB) (len {len(test_x[0])})")
     # plt.legend()
     # plt.show()
     # ##### DEBUG PLOT
@@ -642,11 +642,10 @@ def regress_trainEpoch_multithreaded_beta(
     # ##### DEBUG PLOT
     # for i in range(len(inputData[0])):
     #     if testDatapath.suffix == ".nc":
-    #         plt.plot(test_frequencies / 1e6, test_x[0], label = "truncated test signal (dB)")
+    #         plt.plot(test_frequencies / 1e6, test_x[0], label = f"truncated test signal (dB)  (len {len(test_x[0])})")
     #     else:
     #         plt.plot(equally_spaced_freqs, test_x[0], label = "truncated test signal (dB)")
-    #     # plt.plot(test_frequencies / 1e6, test_x[0], label = "truncated test signal (dB)")
-    #     plt.plot(resamp_coords[1:] / 1e6, inputData[0][i], label = "training signal (dB)")
+    #     plt.plot(resamp_coords[1:] / 1e6, inputData[0][i], label = f"training signal (dB) (len {len(inputData[0][i])})")
     #     plt.title(inputs["sim_ids"][i])
     #     plt.legend()
     #     plt.show()
