@@ -369,6 +369,8 @@ def dispersion_relations_for_papers(
         outFolder : Path, 
         simNumber : int, 
         field : str, 
+        startTimeWindow : float = None,
+        endTimeWindow : float = None,
         maxK : float = 100.0,
         maxW : float = 100.0,
         fastSpecies : str = 'He-4 2+', 
@@ -411,7 +413,17 @@ def dispersion_relations_for_papers(
     alfven_velocity = pps.Alfven_speed(inputDeck["constant"]["b0_strength"] * u.T, density = number_density_bkgd / u.m**3, ion = bkgdSpecies)
 
     print("Normalising data....")
-    ds = epoch_utils.normalise_data(ds, ion_gyroperiod, alfven_velocity)
+    ds = epoch_utils.normalise_data(ds, f"run_{simNumber}", ion_gyroperiod, alfven_velocity)
+
+    # Filter to time window if requested
+    tStart_str = "None"
+    tEnd_str = "None" 
+    if startTimeWindow is not None:
+        tStart_str = startTimeWindow
+        ds = ds.sel(time=ds.coords["time"]>startTimeWindow)
+    if endTimeWindow is not None:
+        tEnd_str = endTimeWindow
+        ds = ds.sel(time=ds.coords["time"]<endTimeWindow)
 
     # Take FFT
     print("Taking FFT....")
@@ -422,15 +434,49 @@ def dispersion_relations_for_papers(
 
     # Dispersion relations
     print("Creating t-k spectrum....")
-    tk_spec = epoch_utils.create_t_k_spectrum(original_spec, maxK = maxK, load=True, debug=True)
+    tk_spec = epoch_utils.create_t_k_spectrum(f"run_{simNumber}_t{tStart_str}-{tEnd_str}", original_spec, maxK = maxK, load=True, debug=True)
     dotFftUnits = r'$\cdot\frac{\Omega_{c,\alpha}}{v_A}$'
     tk_unit = f"{epoch_utils.fieldNameToUnit(field)}{dotFftUnits}"
-    epoch_utils.create_t_k_plot(tk_spec, field, tk_unit, outFolder, f"run_{simNumber}", maxK, display=False)
+    epoch_utils.create_t_k_plot(tk_spec, field, tk_unit, outFolder, f"run_{simNumber}_t{tStart_str}-{tEnd_str}", maxK, display=False)
     print("Creating w-k spectrum....")
-    dummyStats = nc.Dataset(outFolder / f"dummy_{simNumber}_{field}_{maxK}_{maxW}.nc", mode="w")
+    dummyStats = nc.Dataset(outFolder / f"dummy_{simNumber}_{field}_t{tStart_str}-{tEnd_str}_{maxK}_{maxW}.nc", mode="w")
     dotFftUnits = r'$\cdot\frac{\Omega_{c,\alpha}^2}{v_A}$'
     wk_unit = f"{epoch_utils.fieldNameToUnit(field)}{dotFftUnits}"
-    _ = epoch_utils.create_omega_k_plots(original_spec, dummyStats, field, wk_unit, outFolder, f"run_{simNumber}", inputDeck, bkgdSpecies, fastSpecies, maxK=maxK, maxW=maxW, display=False, debug=True)
+    _ = epoch_utils.create_omega_k_plots(original_spec, dummyStats, field, wk_unit, outFolder, f"run_{simNumber}_t{tStart_str}-{tEnd_str}", inputDeck, bkgdSpecies, fastSpecies, maxK=maxK, maxW=maxW, display=False, debug=True)
+    
+    # Power spectra
+    print("Creating power spectra (xrft)....")
+    plt.rcParams.update({'axes.labelsize': 26.0})
+    dummyStats2 = nc.Dataset(outFolder / f"dummy_{simNumber}_{field}_t{tStart_str}-{tEnd_str}_{maxK}_{maxW}_2.nc", mode="w")
+    ps, psd = epoch_utils.create_power_spectra(ds[field].load(), dummyStats2, f"run_{simNumber}_t{tStart_str}-{tEnd_str}")
+
+    fig, axs = plt.subplots(figsize=(15, 10))
+    axs.plot(ps.coords['frequency'], ps)
+    axs.set_xticks(ticks=np.arange(np.floor(ps.coords['frequency'][0]), np.ceil(ps.coords['frequency'][-1])+1.0, 1.0), minor=True)
+    axs.set_xticks(ticks=np.arange(np.floor(ps.coords['frequency'][0]), np.ceil(ps.coords['frequency'][-1])+1.0, 10.0))
+    axs.grid(which='both', axis='both')
+    axs.grid(which='major', axis="both")
+    axs.set_xlabel(r"Frequency [$\Omega_{c,\alpha}$]")
+    axs.set_ylabel(f"Normalised {epoch_utils.fieldNameToText(field)} power spectrum [{r'$('}{epoch_utils.fieldNameToUnit(field)}{r')^2$'}]")
+    axs.grid()
+    fig.tight_layout()
+    filename = Path(f"run_{simNumber}_t{tStart_str}-{tEnd_str}_PS.png")
+    fig.savefig(str(outFolder / filename))
+
+    # Power spectral density
+    fig, axs = plt.subplots(figsize=(15, 10))
+    axs.plot(psd.coords['frequency'], psd)
+    axs.set_xticks(ticks=np.arange(np.floor(psd.coords['frequency'][0]), np.ceil(psd.coords['frequency'][-1])+1.0, 1.0), minor=True)
+    axs.set_xticks(ticks=np.arange(np.floor(psd.coords['frequency'][0]), np.ceil(psd.coords['frequency'][-1])+1.0, 10.0))
+    axs.grid(which='both', axis='both')
+    axs.grid(which='major', axis="both")
+    axs.set_xlabel(r"Frequency [$\Omega_{c,\alpha}$]")
+    axs.set_ylabel(f"Normalised {epoch_utils.fieldNameToText(field)} power spectral density [{r'$('}{epoch_utils.fieldNameToUnit(field)}{r')^2$'}]")
+    axs.grid()
+    fig.tight_layout()
+    filename = Path(f"run_{simNumber}_t{tStart_str}-{tEnd_str}_PSD.png")
+    fig.savefig(str(outFolder / filename))
+    
     print("Done.")
 
 def energy_plots_for_papers(
@@ -1117,6 +1163,20 @@ if __name__ == "__main__":
         nargs="*"
     )
     parser.add_argument(
+        "--timeStart",
+        action="store",
+        help="Start time for the FFT window, in gyroperiods.",
+        required = False,
+        type=float
+    )
+    parser.add_argument(
+        "--timeEnd",
+        action="store",
+        help="End time for the FFT window, in gyroperiods.",
+        required = False,
+        type=float
+    )
+    parser.add_argument(
         "--maxK",
         action="store",
         help="Maximum wavenumber for plotting.",
@@ -1158,7 +1218,16 @@ if __name__ == "__main__":
     if args.compareSpectra:
         compare_spectra(args.dataFolder, args.sims, 50, args.equateAxes, args.log)
     if args.dispersion:
-        dispersion_relations_for_papers(args.dataFolder, args.outputFolder, args.sims[0], field=args.fields[0], maxK=args.maxK, maxW=args.maxW)
+        dispersion_relations_for_papers(
+            args.dataFolder, 
+            args.outputFolder, 
+            args.sims[0], 
+            field=args.fields[0], 
+            startTimeWindow=args.timeStart, 
+            endTimeWindow=args.timeEnd, 
+            maxK=args.maxK, 
+            maxW=args.maxW
+        )
     if args.energy:
         energy_plots_for_papers(args.dataFolder, args.outputFolder)
     if args.cottrell:

@@ -1085,16 +1085,20 @@ def create_power_spectra(
 
     # Get power spectrum
     ps = xrft.power_spectrum(fieldData, scaling = "spectrum", window = 'hann', window_correction=True, detrend = "constant") # PS over space and time
-    ps = ps.rename(freq_time = "frequency")
-    ps = ps.rename(freq_x_space = "wavenumber")
+    if "frequency" not in ps.coords:
+        ps = ps.rename(freq_time = "frequency")
+    if "wavenumber" not in ps.coords: 
+        ps = ps.rename(freq_x_space = "wavenumber")
     freq_ps_all = ps.sum(dim = "wavenumber") # Sum over all k
     freq_ps = freq_ps_all.sel(frequency=freq_ps_all.frequency>=0.0)
     freq_ps.loc[dict(frequency=0.0)] = 0.0
 
     # Get power spectral density
     psd = xrft.power_spectrum(fieldData, scaling = "density", window = 'hann', window_correction=True, detrend = "constant")
-    psd = psd.rename(freq_time = "frequency")
-    psd = psd.rename(freq_x_space = "wavenumber")
+    if "frequency" not in psd.coords:
+        psd = psd.rename(freq_time = "frequency")
+    if "wavenumber" not in psd.coords:
+        psd = psd.rename(freq_x_space = "wavenumber")
     freq_psd_all = psd.sum(dim = "wavenumber") # Sum over all k
     freq_psd = freq_psd_all.sel(frequency=freq_psd_all.frequency>=0.0)
     freq_psd.loc[dict(frequency=0.0)] = 0.0
@@ -1146,6 +1150,8 @@ def create_power_spectra(
         # plt.title("Sum of PSD over all k")
         # plt.grid()
         # plt.show()
+
+    return freq_ps, freq_psd
 
 def create_t_k_spectrum(
         simName : str,
@@ -1209,6 +1215,8 @@ def create_t_k_plot(
     if maxK is not None:
         tkSpec_plot = tkSpectrum.sel(wavenumber=tkSpectrum.wavenumber<=maxK)
         tkSpec_plot = tkSpec_plot.sel(wavenumber=tkSpec_plot.wavenumber>=-maxK)
+    else:
+        tkSpec_plot = tkSpectrum
     tkSpec_plot : xr.DataArray = np.abs(tkSpec_plot) # Returns DataArray somehow (xarray magic)
     print(f"{runName}: tk_plot squared * dx * dy = {float((tkSpec_plot**2).sum() * tkSpec_plot.coords['time'].spacing * tkSpec_plot.coords['wavenumber'].spacing)}")
     tkSpec_plot_log : xr.DataArray = np.log10(tkSpec_plot) # Returns DataArray somehow (xarray magic)
