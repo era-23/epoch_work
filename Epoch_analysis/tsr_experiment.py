@@ -1,5 +1,5 @@
 import argparse
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import copy
 import csv
 import glob
@@ -37,10 +37,6 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import LeaveOneOut
 from sklearn.preprocessing import MinMaxScaler
-from sklearn.base import clone
-
-from scipy.signal import find_peaks
-from scipy.interpolate import interp1d
 
 import epoch_utils
 import ml_utils
@@ -482,6 +478,7 @@ def regress_trainEpoch_multithreaded_beta(
         testDatapath : Path,
         resultsFilepath : Path = None,
         truncate_to_frequency_mHz : float = None,
+        downsampleTestData : bool = True,
         scale_01 : bool = None,
         includeFreqs : bool = False,
         nRepeats : int = 10,
@@ -527,8 +524,64 @@ def regress_trainEpoch_multithreaded_beta(
         spec_lengths.extend([len(s) for s in inputs[field]])
     min_l = np.min(spec_lengths)
     print(f"Max spec length: {np.max(spec_lengths)} min spec length: {min_l}")
-    max_common_coord = np.max([c[-1] for c in [inputs[f"{inputSpectrumName}_coords"] for inputSpectrumName in inputSpectraNames]])
+    max_common_coord = np.max([c[-1] for c in [inputs[f"{inputSpectrumName}_denorm_coords"] for inputSpectrumName in inputSpectraNames]])
+    max_frequency = truncate_to_frequency_mHz * 1e6 if truncate_to_frequency_mHz is not None else max_common_coord
     scaler_train = MinMaxScaler(feature_range=(0, 1))
+
+    inputData = []
+    sim_id_to_indexNumber = {}
+    for field in inputSpectraNames:
+        specs = copy.deepcopy(inputs[field])
+        coords = np.zeros_like(specs)
+        series_lengths = []
+
+        for i in range(len(specs)):
+
+            # Record sim ID and index
+            sim_id_to_indexNumber[inputs["sim_ids"][i]] = i
+
+            gyro_coords = inputs[f"{field}_coords"][i]
+            hz_coords = inputs[f"{field}_denorm_coords"][i]
+
+            # If truncation needed
+            if hz_coords[-1] > max_frequency:
+                truncd_series, truncd_coords, truncd_gyro_coords = ml_utils.truncate_series(specs[i], hz_coords, max_frequency, altCoordinates = gyro_coords)
+                series_lengths.append(len(truncd_series))
+                
+                resamp_series, _ = ml_utils.resample_series(truncd_series, truncd_coords, min_l + 1)
+
+                specs[i] = resamp_series[1:]
+                coords[i] = np.linspace(truncd_gyro_coords[0], truncd_gyro_coords[-1], coords.shape[1])
+
+            spec = specs[i]
+            if np.argmin(specs[i]) == 0: 
+                stationary_point = int(next(i for i,(v0,v1) in enumerate(zip(spec[:-1], spec[1:])) if v0>v1))
+            elif np.argmax(specs[i]) == 0: # Else if the first point is a maximum
+                stationary_point = int(next(i for i,(v0,v1) in enumerate(zip(spec[:-1], spec[1:])) if v0<v1))
+            else:
+                continue
+            after_sp = spec[stationary_point:]
+            before_sp = np.linspace(np.mean(spec), spec[stationary_point], stationary_point)
+            
+            specs[i] = np.concatenate((before_sp, after_sp), axis = 0)
+
+        mean_series_length = np.mean(series_lengths)
+        print(f"Mean pre-resample training series length: {mean_series_length}")
+        min_series_length = np.min(series_lengths)
+        print(f"Min pre-resample training series length: {min_series_length}")
+        max_series_length = np.max(series_lengths)
+        print(f"Max pre-resample training series length: {max_series_length}")
+
+        if scale_01:
+            specs = [scaler_train.fit_transform(np.log10(s).reshape(-1, 1)).flatten() for s in specs]
+        else:
+            global_min = np.min([np.min(s) for s in specs])
+            print(f"Global minimum : {global_min}")
+            specs = 10.0 * np.log10(specs / global_min)
+        
+        inputData.append(specs)
+    if includeFreqs:
+        inputData.append(coords) # Append only the last set of coordinates (they should be the same for all fields)
 
     # Get Cottrell or other netcdf data
     if testDatapath.suffix == ".csv":
@@ -553,7 +606,7 @@ def regress_trainEpoch_multithreaded_beta(
         assert np.max(test_frequencies) == test_frequencies[-1]
 
         # ##### DEBUG PLOT
-        # plt.plot(test_frequencies / 1e6, test_data[inputSpectraNames[0]][0], label = "original test signal")
+        # plt.plot(test_frequencies / 1e6, test_data[inputSpectraNames[0]][0], label = f"original test signal (len {len(test_data[inputSpectraNames[0]][0])})")
         # plt.legend()
         # plt.show()
         # ##### DEBUG PLOT
@@ -563,11 +616,27 @@ def regress_trainEpoch_multithreaded_beta(
                 test_x = []
                 for field_name in inputSpectraNames:
                     field_data, trunc_frequencies = ml_utils.truncate_series(test_data[field_name][0], test_frequencies, truncate_to_frequency_mHz * 1e6)
-                    resamp_series, resamp_coords = ml_utils.resample_series(field_data, trunc_frequencies, min_l + 1)
-                    trunc_frequencies = np.linspace(resamp_coords[0], resamp_coords[-1], len(resamp_series) - 1)
+                    
+                    # ##### DEBUG PLOT
+                    # plt.plot(trunc_frequencies, field_data, label = f"truncated test signal ({len(field_data)})")
+                    # plt.legend()
+                    # plt.show()
+                    # ##### DEBUG PLOT
+
+                    if downsampleTestData:
+                        field_data = ml_utils.mean_bin(field_data, int(np.rint(mean_series_length)))
+                        trunc_frequencies = ml_utils.mean_bin(trunc_frequencies, int(np.rint(mean_series_length)))
+                    resamp_series, trunc_frequencies = ml_utils.resample_series(field_data, trunc_frequencies, min_l + 1)
+
+                    # ##### DEBUG PLOT
+                    # plt.plot(trunc_frequencies, resamp_series[1:], label = f"resampled test signal ({len(field_data)})")
+                    # plt.legend()
+                    # plt.show()
+                    # ##### DEBUG PLOT
+                    
                     test_x.append(resamp_series[1:])
                 test_x = np.array(test_x)
-                test_frequencies = trunc_frequencies
+                test_frequencies = trunc_frequencies[1:]
             else:
                 test_x = [test_data[f] for f in inputSpectraNames][0]
         else:
@@ -577,54 +646,10 @@ def regress_trainEpoch_multithreaded_beta(
             raise NotImplementedError("Frequency in test data not implemented for netcdf test files")
 
     # ##### DEBUG PLOT
-    # plt.plot(test_frequencies / 1e6, test_x[0], label = "truncated test signal")
+    # plt.plot(test_frequencies / 1e6, test_x[0], label = f"truncated/resampled test signal (len {len(test_x[0])})")
     # plt.legend()
     # plt.show()
     # ##### DEBUG PLOT
-
-    inputData = []
-    sim_id_to_indexNumber = {}
-    for field in inputSpectraNames:
-        specs = copy.deepcopy(inputs[field])
-        coords = np.zeros_like(specs)
-        
-        for i in range(len(specs)):
-
-            # Record sim ID and index
-            sim_id_to_indexNumber[inputs["sim_ids"][i]] = i
-
-            gyro_coords = inputs[f"{field}_coords"][i]
-            hz_coords = inputs[f"{field}_denorm_coords"][i]
-
-            # If truncation needed
-            if hz_coords[-1] > max_frequency:
-                truncd_series, truncd_coords, truncd_gyro_coords = ml_utils.truncate_series(specs[i], hz_coords, max_frequency, altCoordinates = gyro_coords)
-                resamp_series, resamp_coords = ml_utils.resample_series(truncd_series, truncd_coords, min_l + 1)
-                specs[i] = resamp_series[1:]
-                coords[i] = np.linspace(truncd_gyro_coords[0], truncd_gyro_coords[-1], coords.shape[1])
-
-            spec = specs[i]
-            if np.argmin(specs[i]) == 0: 
-                stationary_point = int(next(i for i,(v0,v1) in enumerate(zip(spec[:-1], spec[1:])) if v0>v1))
-            elif np.argmax(specs[i]) == 0: # Else if the first point is a maximum
-                stationary_point = int(next(i for i,(v0,v1) in enumerate(zip(spec[:-1], spec[1:])) if v0<v1))
-            else:
-                continue
-            after_sp = spec[stationary_point:]
-            before_sp = np.linspace(np.mean(spec), spec[stationary_point], stationary_point)
-            
-            specs[i] = np.concatenate((before_sp, after_sp), axis = 0)
-
-        if scale_01:
-            specs = [scaler_train.fit_transform(np.log10(s).reshape(-1, 1)).flatten() for s in specs]
-        else:
-            global_min = np.min([np.min(s) for s in specs])
-            print(f"Global minimum : {global_min}")
-            specs = 10.0 * np.log10(specs / global_min)
-        
-        inputData.append(specs)
-    if includeFreqs:
-        inputData.append(coords) # Append only the last set of coordinates (they should be the same for all fields)
 
     if scale_01:
         test_x[0] = scaler_train.fit_transform(test_x[0].reshape(-1, 1)).flatten()
@@ -642,7 +667,7 @@ def regress_trainEpoch_multithreaded_beta(
     # ##### DEBUG PLOT
     # for i in range(len(inputData[0])):
     #     if testDatapath.suffix == ".nc":
-    #         plt.plot(test_frequencies / 1e6, test_x[0], label = f"truncated test signal (dB)  (len {len(test_x[0])})")
+    #         plt.plot(test_frequencies / 1e6, test_x[0], label = f"truncated test signal (dB) (len {len(test_x[0])})")
     #     else:
     #         plt.plot(equally_spaced_freqs, test_x[0], label = "truncated test signal (dB)")
     #     plt.plot(resamp_coords[1:] / 1e6, inputData[0][i], label = f"training signal (dB) (len {len(inputData[0][i])})")
@@ -2804,6 +2829,12 @@ if __name__ == "__main__":
         help="Generate and display plots (primarily for Cottrell regression).",
         required = False
     )
+    parser.add_argument(
+        "--downsampleTestData",
+        action="store_true",
+        help="Downsample test data using mean binning to compensate for oversampled test data (which can introduce features not present in training data).",
+        required = False
+    )
 
     args = parser.parse_args()
 
@@ -2931,6 +2962,7 @@ if __name__ == "__main__":
                 testDatapath = args.testFilepath,
                 resultsFilepath = args.resultsFilepath,
                 truncate_to_frequency_mHz = args.truncateToMHz,
+                downsampleTestData = args.downsampleTestData,
                 scale_01 = args.scaleInputs,
                 includeFreqs = args.includeFreqs,
                 nRepeats = args.nRepeats,

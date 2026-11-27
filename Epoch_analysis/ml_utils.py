@@ -496,6 +496,22 @@ def truncate_series(series : ArrayLike, seriesCoordinates : ArrayLike, maxCoordi
 
     return truncatedSeries, truncatedCoords
 
+def mean_bin(arr: np.ndarray, num_bins: int) -> ArrayLike:
+    """Reduce a 1D NumPy array into `num_bins` bins by averaging each chunk."""
+    if arr.ndim != 1:
+        raise ValueError("Input array must be 1D.")
+    if not (1 <= num_bins <= len(arr)):
+        raise ValueError("num_bins must be between 1 and the length of the array.")
+
+    # Split the array into `num_bins` chunks of nearly equal size
+    chunks = np.array_split(arr, num_bins)
+
+    binned_output = []
+    for chunk in chunks:
+        binned_output.append(chunk.mean())
+
+    return np.array(binned_output)
+
 # Normalise a 1D signal
 def normalise_1D(data: ArrayLike, doLog : bool = False):
     if isinstance(data, list):
